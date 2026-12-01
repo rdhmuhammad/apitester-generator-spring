@@ -192,11 +192,20 @@ public class EndpointProcessor {
 
         String fullPath = buildFullPath(classLevelPath, methodPath);
 
+        List<PostmanMapItem> pathVarItems = new ArrayList<>();
+        for (String varName : pathVariables.keySet()) {
+            pathVarItems.add(PostmanMapItem.builder()
+                    .key(varName)
+                    .value("")
+                    .build());
+        }
+
         PostmanUrl url = PostmanUrl.builder()
                 .raw(buildRawUrl(fullPath, queryParams, pathVariables))
                 .host(List.of("{{baseUrl}}"))
                 .path(buildPathSegments(fullPath, pathVariables.keySet()))
                 .query(queryParams.isEmpty() ? null : queryParams)
+                .variable(pathVarItems.isEmpty() ? null : pathVarItems)
                 .build();
 
         PostmanRequest request = PostmanRequest.builder()
@@ -261,8 +270,7 @@ public class EndpointProcessor {
         String cleaned = fullPath.replaceAll("^/|/$", "");
         if (cleaned.isEmpty()) return segments;
         for (String segment : cleaned.split("/")) {
-            String stripped = segment.replaceAll("[{}]", "");
-            segments.add(stripped);
+            segments.add(segment.replaceAll("\\{([^}]+)\\}", ":$1"));
         }
         return segments;
     }

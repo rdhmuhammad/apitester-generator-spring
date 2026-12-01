@@ -23,6 +23,7 @@ public class PostmanResponse {
 
     private String id;
     private String name;
+    private PostmanRequest originalRequest;
     private String status;
     private int code;
 

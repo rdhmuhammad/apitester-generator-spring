@@ -28,4 +28,7 @@ public class PostmanUrl {
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<PostmanMapItem> query;
+
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<PostmanMapItem> variable;
 }

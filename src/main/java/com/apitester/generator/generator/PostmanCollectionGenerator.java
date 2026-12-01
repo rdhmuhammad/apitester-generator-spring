@@ -81,6 +81,14 @@ public class PostmanCollectionGenerator {
                     }
                 }
 
+                if (endpoint.getRequest().getUrl() != null && endpoint.getRequest().getUrl().getVariable() != null) {
+                    for (PostmanMapItem variable : endpoint.getRequest().getUrl().getVariable()) {
+                        if (variable.getKey() != null && (variable.getId() == null || variable.getId().isEmpty())) {
+                            variable.setId(UUID.nameUUIDFromBytes((endpointSeed + ":variable:" + variable.getKey()).getBytes(StandardCharsets.UTF_8)).toString());
+                        }
+                    }
+                }
+
                 String responseId = UUID.nameUUIDFromBytes((endpointSeed + ":response:200").getBytes(StandardCharsets.UTF_8)).toString();
 
                 PostmanItem requestItem = PostmanItem.builder()
@@ -92,6 +100,7 @@ public class PostmanCollectionGenerator {
                                 .id(responseId)
                                 .funIden(endpointSeed)
                                 .name("Success")
+                                .originalRequest(endpoint.getRequest())
                                 .status("OK")
                                 .code(200)
                                 .build()))

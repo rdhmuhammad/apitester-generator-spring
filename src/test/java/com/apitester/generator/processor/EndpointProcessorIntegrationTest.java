@@ -53,6 +53,10 @@ class EndpointProcessorIntegrationTest {
         assertNotNull(verifyEndpoint);
         assertEquals("GET", verifyEndpoint.getRequest().getMethod());
         assertTrue(verifyEndpoint.getRequest().getUrl().getRaw().contains(":phone"));
+        assertTrue(verifyEndpoint.getRequest().getUrl().getPath().contains(":phone"));
+        assertNotNull(verifyEndpoint.getRequest().getUrl().getVariable());
+        assertTrue(verifyEndpoint.getRequest().getUrl().getVariable().stream()
+                .anyMatch(v -> "phone".equals(v.getKey())));
     }
 
     @Test

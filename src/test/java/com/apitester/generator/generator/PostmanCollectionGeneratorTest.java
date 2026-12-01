@@ -96,6 +96,9 @@ class PostmanCollectionGeneratorTest {
             assertNotNull(item.getId());
             assertFalse(item.getId().isEmpty());
             assertNotNull(item.getRequest());
+            assertNotNull(item.getResponse());
+            assertFalse(item.getResponse().isEmpty());
+            assertSame(item.getRequest(), item.getResponse().get(0).getOriginalRequest());
         }
     }
 
