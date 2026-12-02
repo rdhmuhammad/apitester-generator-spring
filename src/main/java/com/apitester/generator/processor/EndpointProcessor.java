@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -15,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.lang.annotation.Annotation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -58,26 +58,13 @@ public class EndpointProcessor {
         Method[] methods = controllerClass.getDeclaredMethods();
 
         for (Method method : methods) {
-            RequestMapping requestMapping = method.getAnnotation(RequestMapping.class);
-            String httpMethod = null;
-            String[] methodPaths = null;
-
-            if (requestMapping != null) {
-                httpMethod = extractHttpMethod(requestMapping);
-                methodPaths = requestMapping.value().length > 0 ? requestMapping.value() : new String[]{""};
-            } else {
-                Annotation[] annotations = method.getAnnotations();
-                for (Annotation ann : annotations) {
-                    String extracted = extractHttpMethodFromAnnotation(ann);
-                    if (extracted != null) {
-                        httpMethod = extracted;
-                        methodPaths = extractPathFromAnnotation(ann);
-                        break;
-                    }
-                }
+            RequestMapping requestMapping = AnnotatedElementUtils.findMergedAnnotation(method, RequestMapping.class);
+            if (requestMapping == null) {
+                continue;
             }
 
-            if (httpMethod == null) continue;
+            String httpMethod = extractHttpMethod(requestMapping);
+            String[] methodPaths = extractMappingPaths(requestMapping);
 
             for (String methodPath : methodPaths) {
                 EndpointInfo info = buildEndpointInfo(
@@ -324,11 +311,21 @@ public class EndpointProcessor {
     }
 
     private String extractClassLevelPath(Class<?> controllerClass) {
-        RequestMapping rm = controllerClass.getAnnotation(RequestMapping.class);
-        if (rm != null && rm.value().length > 0) {
-            return rm.value()[0];
+        RequestMapping mapping = AnnotatedElementUtils.findMergedAnnotation(controllerClass, RequestMapping.class);
+        if (mapping == null) {
+            return "";
         }
-        return "";
+        return extractMappingPaths(mapping)[0];
+    }
+
+    private String[] extractMappingPaths(RequestMapping mapping) {
+        if (mapping.path().length > 0) {
+            return mapping.path();
+        }
+        if (mapping.value().length > 0) {
+            return mapping.value();
+        }
+        return new String[]{""};
     }
 
     private String extractHttpMethod(RequestMapping mapping) {
@@ -336,34 +333,6 @@ public class EndpointProcessor {
             return mapping.method()[0].name();
         }
         return "GET";
-    }
-
-    private String extractHttpMethodFromAnnotation(Annotation ann) {
-        String className = ann.annotationType().getSimpleName();
-        switch (className) {
-            case "GetMapping": return "GET";
-            case "PostMapping": return "POST";
-            case "PutMapping": return "PUT";
-            case "DeleteMapping": return "DELETE";
-            case "PatchMapping": return "PATCH";
-            default: return null;
-        }
-    }
-
-    private String[] extractPathFromAnnotation(Annotation ann) {
-        try {
-            Method valueMethod = ann.annotationType().getMethod("value");
-            String[] values = (String[]) valueMethod.invoke(ann);
-            if (values.length > 0) return values;
-        } catch (Exception ignored) {
-        }
-        try {
-            Method pathMethod = ann.annotationType().getMethod("path");
-            String[] values = (String[]) pathMethod.invoke(ann);
-            if (values.length > 0) return values;
-        } catch (Exception ignored) {
-        }
-        return new String[]{""};
     }
 
     @lombok.Getter

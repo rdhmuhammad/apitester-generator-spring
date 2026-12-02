@@ -6,6 +6,10 @@ import com.apitester.generator.example.TestUploadController;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.Set;
@@ -230,5 +234,65 @@ class EndpointProcessorIntegrationTest {
                 .anyMatch(f -> f.getKey().equals("age") && "text".equals(f.getType())));
 
         assertNull(docEndpoint.getRequest().getUrl().getQuery());
+    }
+
+    @Test
+    @DisplayName("Should include class-level @RequestMapping path attribute in endpoint URL")
+    void shouldIncludeClassLevelRequestMappingPathWhenDefinedWithPathAttribute() {
+        // Arrange
+        Class<?> controllerClass = PathAttributeSecurityController.class;
+
+        // Act
+        List<EndpointProcessor.EndpointInfo> endpoints =
+                processor.processController(controllerClass, Set.of());
+
+        // Assert
+        assertEquals(3, endpoints.size());
+
+        EndpointProcessor.EndpointInfo loginEndpoint = findEndpointByMethodName(endpoints, "login");
+        assertNotNull(loginEndpoint);
+        assertEquals("GET", loginEndpoint.getRequest().getMethod());
+        assertEquals("{{baseUrl}}/security/login", loginEndpoint.getRequest().getUrl().getRaw());
+        assertEquals(List.of("security", "login"), loginEndpoint.getRequest().getUrl().getPath());
+
+        EndpointProcessor.EndpointInfo tokenEndpoint = findEndpointByMethodName(endpoints, "issueToken");
+        assertNotNull(tokenEndpoint);
+        assertEquals("POST", tokenEndpoint.getRequest().getMethod());
+        assertEquals("{{baseUrl}}/security/token", tokenEndpoint.getRequest().getUrl().getRaw());
+        assertEquals(List.of("security", "token"), tokenEndpoint.getRequest().getUrl().getPath());
+
+        EndpointProcessor.EndpointInfo statusEndpoint = findEndpointByMethodName(endpoints, "status");
+        assertNotNull(statusEndpoint);
+        assertEquals("GET", statusEndpoint.getRequest().getMethod());
+        assertEquals("{{baseUrl}}/security/status", statusEndpoint.getRequest().getUrl().getRaw());
+        assertEquals(List.of("security", "status"), statusEndpoint.getRequest().getUrl().getPath());
+    }
+
+    private EndpointProcessor.EndpointInfo findEndpointByMethodName(
+            List<EndpointProcessor.EndpointInfo> endpoints, String methodName) {
+        return endpoints.stream()
+                .filter(endpoint -> methodName.equals(endpoint.getMethodName()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    @RestController
+    @RequestMapping(path = "/security")
+    static class PathAttributeSecurityController {
+
+        @GetMapping("/login")
+        public String login() {
+            return "ok";
+        }
+
+        @RequestMapping(path = "/token", method = RequestMethod.POST)
+        public String issueToken() {
+            return "ok";
+        }
+
+        @RequestMapping(path = "/status")
+        public String status() {
+            return "ok";
+        }
     }
 }

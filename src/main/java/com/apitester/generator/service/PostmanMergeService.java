@@ -72,10 +72,12 @@ public class PostmanMergeService {
         deepMergeBodies(flatTarget, mergedFlatNode);
 
         // 6. Unflatten back into Postman hierarchical structure using update as template
-        JsonNode mergedCollection = unflatten(update, mergedFlatNode, flatTarget, flatBase);
+        ObjectNode mergedCollection = unflatten(update, mergedFlatNode, flatTarget, flatBase);
 
-        // 7. Merge collection variables and info
-        mergeVariables(base, target, update, mergedCollection);
+        // 7. Preserve global and folder events, and merge collection variables
+        copyEventIfPresent(target, mergedCollection);
+        preserveFolderEvents(target, mergedCollection);
+        mergeVariables(target, update, mergedCollection);
 
         return mergedCollection;
     }
@@ -99,8 +101,10 @@ public class PostmanMergeService {
         }
 
         deepMergeBodies(flatTarget, mergedFlat);
-        JsonNode mergedCollection = unflatten(update, mergedFlat, flatTarget, Collections.emptyMap());
-        mergeVariables(null, target, update, mergedCollection);
+        ObjectNode mergedCollection = unflatten(update, mergedFlat, flatTarget, Collections.emptyMap());
+        copyEventIfPresent(target, mergedCollection);
+        preserveFolderEvents(target, mergedCollection);
+        mergeVariables(target, update, mergedCollection);
         return mergedCollection;
     }
 
@@ -303,7 +307,7 @@ public class PostmanMergeService {
     /**
      * Reconstructs the collection hierarchy using update as template, inserting merged items.
      */
-    private JsonNode unflatten(JsonNode updateTemplate, JsonNode mergedFlatNode, Map<String, JsonNode> flatTarget, Map<String, JsonNode> flatBase) {
+    private ObjectNode unflatten(JsonNode updateTemplate, JsonNode mergedFlatNode, Map<String, JsonNode> flatTarget, Map<String, JsonNode> flatBase) {
         ObjectNode result = updateTemplate.deepCopy();
         ArrayNode rootItems = mapper.createArrayNode();
 
@@ -373,43 +377,184 @@ public class PostmanMergeService {
         }
     }
 
-    private void mergeVariables(JsonNode base, JsonNode target, JsonNode update, JsonNode result) {
-        if (target == null || !target.has("variable") || !target.path("variable").isArray()) {
+    private void preserveFolderEvents(JsonNode target, ObjectNode result) {
+        Map<String, JsonNode> targetFolders = indexTargetFolders(target);
+        if (targetFolders.isEmpty()) {
+            return;
+        }
+        applyFolderEventsRecursive(result.path("item"), "", targetFolders);
+    }
+
+    private Map<String, JsonNode> indexTargetFolders(JsonNode target) {
+        Map<String, JsonNode> folderIndex = new LinkedHashMap<>();
+        boolean isTargetMissing = Objects.isNull(target) || target.isNull();
+        if (isTargetMissing) {
+            return folderIndex;
+        }
+        JsonNode rootItems = target.path("item");
+        if (!rootItems.isArray()) {
+            return folderIndex;
+        }
+        collectTargetFolders(rootItems, "", folderIndex);
+        return folderIndex;
+    }
+
+    private void collectTargetFolders(JsonNode items, String parentPath, Map<String, JsonNode> folderIndex) {
+        for (JsonNode item : items) {
+            boolean isFolder = item.has("item") && item.path("item").isArray();
+            if (!isFolder) {
+                continue;
+            }
+            String folderPath = buildFolderPath(parentPath, item.path("name").asText(""));
+            indexFolderKeys(item, folderPath, folderIndex);
+            collectTargetFolders(item.path("item"), folderPath, folderIndex);
+        }
+    }
+
+    private void indexFolderKeys(JsonNode folder, String folderPath, Map<String, JsonNode> folderIndex) {
+        String funIden = folder.path("funIden").asText("");
+        if (!funIden.isEmpty()) {
+            folderIndex.putIfAbsent("funIden:" + funIden, folder);
+        }
+        String id = folder.path("id").asText("");
+        if (!id.isEmpty()) {
+            folderIndex.putIfAbsent("id:" + id, folder);
+        }
+        if (!folderPath.isEmpty()) {
+            folderIndex.putIfAbsent("path:" + folderPath, folder);
+        }
+    }
+
+    private void applyFolderEventsRecursive(JsonNode items, String parentPath, Map<String, JsonNode> targetFolders) {
+        if (!items.isArray()) {
+            return;
+        }
+        for (JsonNode item : items) {
+            boolean isFolder = item.isObject() && item.path("item").isArray();
+            if (!isFolder) {
+                continue;
+            }
+            ObjectNode folder = (ObjectNode) item;
+            String folderPath = buildFolderPath(parentPath, folder.path("name").asText(""));
+            Optional<JsonNode> matched = findMatchingFolder(folder, folderPath, targetFolders);
+            matched.ifPresent(source -> copyEventIfPresent(source, folder));
+            applyFolderEventsRecursive(folder.path("item"), folderPath, targetFolders);
+        }
+    }
+
+    private Optional<JsonNode> findMatchingFolder(JsonNode folder, String folderPath, Map<String, JsonNode> targetFolders) {
+        String funIden = folder.path("funIden").asText("");
+        JsonNode byFunIden = funIden.isEmpty() ? null : targetFolders.get("funIden:" + funIden);
+        if (Objects.nonNull(byFunIden)) {
+            return Optional.of(byFunIden);
+        }
+        String id = folder.path("id").asText("");
+        JsonNode byId = id.isEmpty() ? null : targetFolders.get("id:" + id);
+        if (Objects.nonNull(byId)) {
+            return Optional.of(byId);
+        }
+        JsonNode byPath = folderPath.isEmpty() ? null : targetFolders.get("path:" + folderPath);
+        return Optional.ofNullable(byPath);
+    }
+
+    private String buildFolderPath(String parentPath, String folderName) {
+        if (folderName.isEmpty()) {
+            return parentPath;
+        }
+        if (parentPath.isEmpty()) {
+            return folderName;
+        }
+        return parentPath + "/" + folderName;
+    }
+
+    private void copyEventIfPresent(JsonNode source, ObjectNode destination) {
+        boolean isSourceMissing = Objects.isNull(source) || source.isNull();
+        if (isSourceMissing) {
+            return;
+        }
+        boolean hasEventArray = source.has("event") && source.path("event").isArray();
+        if (!hasEventArray) {
+            return;
+        }
+        destination.set("event", source.path("event").deepCopy());
+    }
+
+    private void mergeVariables(JsonNode target, JsonNode update, ObjectNode result) {
+        boolean isTargetMissing = Objects.isNull(target) || target.isNull();
+        if (isTargetMissing) {
             return;
         }
 
-        Map<String, JsonNode> targetVars = new LinkedHashMap<>();
-        for (JsonNode v : target.path("variable")) {
-            if (v.has("key")) {
-                targetVars.put(v.path("key").asText(), v);
-            }
-        }
-
+        Map<String, JsonNode> targetVars = extractVariablesByKey(target);
         ArrayNode mergedVars = mapper.createArrayNode();
         Set<String> addedKeys = new HashSet<>();
 
-        // Start with update variables, overriding with target values where customized
-        if (update != null && update.has("variable") && update.path("variable").isArray()) {
-            for (JsonNode uVar : update.path("variable")) {
-                String key = uVar.path("key").asText("");
-                if (targetVars.containsKey(key)) {
-                    ObjectNode vCopy = uVar.deepCopy();
-                    vCopy.set("value", targetVars.get(key).path("value"));
-                    mergedVars.add(vCopy);
-                } else {
-                    mergedVars.add(uVar.deepCopy());
-                }
-                addedKeys.add(key);
-            }
-        }
+        appendGeneratorVariables(update, targetVars, addedKeys, mergedVars);
+        appendUserDefinedVariables(target, addedKeys, mergedVars);
 
-        // Add any extra variables defined by user
-        for (Map.Entry<String, JsonNode> entry : targetVars.entrySet()) {
-            if (!addedKeys.contains(entry.getKey())) {
-                mergedVars.add(entry.getValue().deepCopy());
-            }
+        boolean hasUpdateVarArray = Objects.nonNull(update) && update.has("variable") && update.path("variable").isArray();
+        boolean shouldOmitEmptyArray = mergedVars.isEmpty() && !target.has("variable") && !hasUpdateVarArray;
+        if (shouldOmitEmptyArray) {
+            result.remove("variable");
+            return;
         }
+        result.set("variable", mergedVars);
+    }
 
-        ((ObjectNode) result).set("variable", mergedVars);
+    private Map<String, JsonNode> extractVariablesByKey(JsonNode collection) {
+        Map<String, JsonNode> varsByKey = new LinkedHashMap<>();
+        boolean hasVarArray = collection.has("variable") && collection.path("variable").isArray();
+        if (!hasVarArray) {
+            return varsByKey;
+        }
+        for (JsonNode varNode : collection.path("variable")) {
+            String key = varNode.path("key").asText("");
+            if (key.isEmpty()) {
+                continue;
+            }
+            varsByKey.putIfAbsent(key, varNode);
+        }
+        return varsByKey;
+    }
+
+    private void appendGeneratorVariables(JsonNode update,
+                                          Map<String, JsonNode> targetVars,
+                                          Set<String> addedKeys,
+                                          ArrayNode mergedVars) {
+        boolean hasUpdateVars = Objects.nonNull(update) && update.has("variable") && update.path("variable").isArray();
+        if (!hasUpdateVars) {
+            return;
+        }
+        for (JsonNode uVar : update.path("variable")) {
+            String key = uVar.path("key").asText("");
+            boolean isBlankOrDuplicate = key.isEmpty() || addedKeys.contains(key);
+            if (isBlankOrDuplicate) {
+                continue;
+            }
+            // Generator defines variable structure; preserve user value if present, or re-add if deleted from target
+            ObjectNode vCopy = uVar.deepCopy();
+            JsonNode targetVar = targetVars.get(key);
+            boolean hasTargetValue = Objects.nonNull(targetVar) && targetVar.has("value");
+            if (hasTargetValue) {
+                vCopy.set("value", targetVar.get("value").deepCopy());
+            }
+            mergedVars.add(vCopy);
+            addedKeys.add(key);
+        }
+    }
+
+    private void appendUserDefinedVariables(JsonNode target, Set<String> addedKeys, ArrayNode mergedVars) {
+        boolean hasTargetVars = target.has("variable") && target.path("variable").isArray();
+        if (!hasTargetVars) {
+            return;
+        }
+        for (JsonNode tVar : target.path("variable")) {
+            String key = tVar.path("key").asText("");
+            boolean isGeneratorManaged = !key.isEmpty() && addedKeys.contains(key);
+            if (isGeneratorManaged) {
+                continue;
+            }
+            mergedVars.add(tVar.deepCopy());
+        }
     }
 }
